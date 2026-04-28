@@ -1,0 +1,16 @@
+#!/bin/bash 
+#SBATCH --partition=standard
+#SBATCH --account=lmcs
+#SBATCH --qos=high
+#SBATCH --ntasks=16
+#SBATCH --mem=120000
+#SBATCH -t 19:59:00
+
+# executable 
+echo $1 composites, $2
+
+module load jaspy
+#python Huracan/Seed_vortices/TRACK_vortex_tables.py -s $1 -u $2
+python Huracan/Seed_vortices/composite_sampling.py  -s $2 -f energetics -v $1
+python Huracan/Seed_vortices/composite_sampling.py  -s $2 -f dynamics -v $1
+#python Huracan/Seed_vortices/composite_sampling.py  -s $2 -f thermodynamics -v $1

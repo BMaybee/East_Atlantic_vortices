@@ -1,0 +1,14 @@
+#!/bin/bash 
+#SBATCH --partition=standard
+#SBATCH --account=lmcs
+#SBATCH --qos=high
+#SBATCH --ntasks=10
+#SBATCH --mem=80000
+#SBATCH -t 3:59:00
+#SBATCH --array=6-10
+
+# executable 
+echo mean state, sim=$1, var=$2, month=${SLURM_ARRAY_TASK_ID}
+
+module load jaspy
+python Huracan/Seed_vortices/get_mean_state.py -s $1 -v $2 -f $3 -m ${SLURM_ARRAY_TASK_ID} -c True
