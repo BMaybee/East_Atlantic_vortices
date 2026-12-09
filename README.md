@@ -1,13 +1,13 @@
-Code base for paper (currently under review in JAMES) "Dynamics of East Atlantic vortex populations in global km-scale models". Paper preprint publicly available on arXiv: https://arxiv.org/abs/2604.26875.
+Code base for paper (currently under review in *JAMES*) "*Dynamics of East Atlantic vortex populations in global km-scale models*". Paper preprint publicly available on [arXiv](https://arxiv.org/abs/2604.26875).
 
-Note that the code calls data which is available for UK JASMIN facility users on shared gws disks.
+Note that the code calls data which is available for UK JASMIN facility users on shared gws disks. This data can be made available via Globus.
 
-Notebooks:
+**Notebooks**:
   - paper_plots.ipynb: used to make most of the final paper figures, and a few extra bonus ones. Valid for 2nd revision version of manuscript, post reviews.
   - correlation_analyses.ipynb: autocorrelation analysis of vortex - MCS/environmental interactions and evolution of vortex circulations.
   - AEW_track_analysis.ipynb: AEW distribution plots in Supporting Information, plus some extra bonus analysis of the AEW tracks
 
-Scripts - note these rely heavily on serial parallel computation via multiprocessing Pool:
+**Scripts** - note these rely heavily on serial parallel computation via multiprocessing Pool:
   - ERA5_vortex_tables.py: loads TRACK data for ERA5 vortex seeds, with update routines for adding environmental and MCS sampling
   - get_aej_record.py: calculates AEJ index of Klotzbach et al, GRL (2025).
   - get_daily_mean_states.py: calculates daily mean state, at 0.5deg, for each grid point in East Atlantic study region throughout JJASO
@@ -20,4 +20,4 @@ Scripts - note these rely heavily on serial parallel computation via multiproces
   - slurm_mean_state: slurm queue submission for get_mean_state.py
   - slurm_vortices: slurm queue submission for slurm_vortices 
 
-Data: vortex, MCS and AEJ records are available in Tables. Copies of paper figures in Paper_figs
+**Data**: vortex, MCS and AEJ records are available in Tables. Copies of paper figures in Paper_figs
