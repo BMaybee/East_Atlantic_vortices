@@ -1,18 +1,5 @@
-import huracanpy
-import numpy as np
-import xarray as xr
-import matplotlib.pyplot as plt
-import pandas as pd
-import glob
-from scipy import stats
-import iris
-import metpy.calc as mpcalc
-from metpy.units import units
-from scipy.ndimage import label
-from multiprocessing import Pool
-import warnings
-import argparse
-warnings.filterwarnings("ignore")
+from utils import *
+
 
 # Full DY3 period for putting nice time coords on AEW tracks
 aew_period=pd.date_range("20200120 00:00","20210301 00:00",freq="6h")
@@ -40,50 +27,6 @@ def load_track_aews(file):
     prop_dists=waves.distances.groupby(waves.track_id).sum()
     waves=waves.where(waves.track_id.isin(prop_dists.track_id[prop_dists>1e6]),drop=True)
     return waves
-
-
-def load_file(date,var_name,sim="n1280_GAL9",relon=True,p=slice(None,None),stream="c",var_idx=0):
-    date_str="%04d%02d%02d"%(date.year,date.month,date.day)
-    tidx=int(date.hour/12)*12
-
-    if sim=="CTC_km4p4_RAL3P3":
-        ds = xr.DataArray.from_iris(iris.load("/gws/nopw/j04/kscale/DYAMOND3_data/10km-GAL9-nest/CTC_km4p4_RAL3P3/field.pp/apver{}.pp/CTC_km4p4_RAL3P3.n1280_GAL9_nest.apver{}_{}T{:02d}.pp".format(
-                            stream,stream,date_str,tidx), var_name)[var_idx]).sel(latitude=slice(-5,25))
-    elif sim=="n2560_RAL3p3":
-        ds = xr.DataArray.from_iris(iris.load("/gws/nopw/j04/kscale/DYAMOND3_data/5km-RAL3/glm/field.pp/apver{}.pp/glm.n2560_RAL3p3.apver{}_{}T{:02d}.pp".format(
-                            stream,stream,date_str,tidx), var_name)[var_idx]).sel(latitude=slice(-5,25))
-    elif sim=="n1280_GAL9":
-        ds = xr.DataArray.from_iris(iris.load("/gws/nopw/j04/kscale/DYAMOND3_reruns/10km-GAL9/glm/field.pp/apver{}.pp/glm.n1280_GAL9_v2.apver{}_{}T{:02d}00Z.pp".format(
-                            stream,stream,date_str,tidx), var_name)[var_idx]).sel(latitude=slice(-5,25))
-    elif sim=="n2560_RAL3p3_tuned":
-        ds = xr.DataArray.from_iris(iris.load("/gws/nopw/j04/kscale/DYAMOND3_reruns/5km-RAL3p3-tuned/glm/field.pp/apver{}.pp/glm.n2560_RAL3p3_tuned.apver{}_{}T{:02d}00Z.pp".format(
-                            stream,stream,date_str,tidx), var_name)[var_idx]).sel(latitude=slice(0,25))
-    elif sim=="n1280_10km-CoMA9":
-        ds = xr.DataArray.from_iris(iris.load("/gws/nopw/j04/kscale/DYAMOND3_reruns/10km-CoMA9/glm/field.pp/apver{}.pp/glm.n1280_CoMA9_v2.apver{}_{}T{:02d}00Z.pp".format(
-                            stream,stream,date_str,tidx), var_name)[var_idx]).sel(latitude=slice(-5,25))
-
-    if stream=="c" or stream=="d":
-        ds = ds.sel(pressure=p)
-    if relon:
-        ds = ds.assign_coords(longitude=(((ds.longitude + 180) % 360) - 180)).sortby("longitude").sel(longitude=slice(-45,15)) # TEMP TEMP - reduced from -55-25
-    return ds
-
-
-def haversine(lon1, lat1, lon2, lat2):
-    """
-    Calculate the great circle distance in kilometers between two points 
-    on the earth (specified in decimal degrees)
-    """
-    # convert decimal degrees to radians 
-    lon1, lat1, lon2, lat2 = map(np.deg2rad, [lon1, lat1, lon2, lat2])
-
-    # haversine formula 
-    dlon = lon2 - lon1 
-    dlat = lat2 - lat1 
-    a = np.sin(dlat/2)**2 + np.cos(lat1) * np.cos(lat2) * np.sin(dlon/2)**2
-    c = 2 * np.asin(np.sqrt(a)) 
-    r = 6371 # Radius of earth in kilometers. Use 3956 for miles. Determines return value units.
-    return c * r
 
 
 # Function to look up whether there is a tracked AEW tough within the contour area of a seed vortex
@@ -126,102 +69,7 @@ def identify_aew(idx):
 
     return pd.concat(tab)
 
-
-# Calculate native grid vorticity variance measures within contour footprint
-# Not used in paper
-def vorticity_variance(idx):
-
-    def get_fprint_var(row):
-        clon,clat=row.lon,row.lat
-        lonw,latw,t=row.vorticity_vertavg_lonwidth,row.vorticity_vertavg_latwidth,row.time
-        try:
-            fprint_vorticity=natvor.isel(time=get_tidx(t)).sel(lon=slice(clon-lonw/2,clon+lonw/2),lat=slice(clat-latw/2,clat+latw/2))
-        except:
-            fprint_vorticity=natvor.sel(time=t,lon=slice(clon-lonw/2,clon+lonw/2),lat=slice(clat-latw/2,clat+latw/2))
-
-        
-        try:
-            row[f"vertavg_vorticity_std"]=float(fprint_vorticity.std())
-        except:
-            return
-        fprint_dels=mpcalc.lat_lon_grid_deltas(fprint_vorticity.lon,fprint_vorticity.lat)
-        enstrophy=fprint_vorticity[:-1,:-1] * fprint_dels[0][:-1,:].magnitude * fprint_dels[1][:,:-1].magnitude
-        row[f"vertavg_enstrophy"] = np.trapz(np.trapz(enstrophy.values,axis=1),axis=0)
-        try:
-            fprint_vorticity=natvor.isel(time=get_tidx(t)).sel(lon=slice(clon-2.5,clon+2.5),lat=slice(clat-2.5,clat+2.5))
-        except:
-            fprint_vorticity=natvor.sel(time=t,lon=slice(clon-2.5,clon+2.5),lat=slice(clat-2.5,clat+2.5))
-        fprint_dels=mpcalc.lat_lon_grid_deltas(fprint_vorticity.lon,fprint_vorticity.lat)
-        enstrophy=fprint_vorticity[:-1,:-1] * fprint_dels[0][:-1,:].magnitude * fprint_dels[1][:,:-1].magnitude
-        row[f"vertavg_5deg_enstrophy"] = np.trapz(np.trapz(enstrophy.values,axis=1),axis=0)
-        #except:
-        #    row[f"vertavg_vorticity_std"]=np.nan
-        #    row[f"vertavg_enstrophy"]=np.nan
-
-        return row
-
-    period_seg=period[idx*fact:(idx+1)*fact]
-    if sim != "n2560_RAL3p3_tuned":
-        if sim=="n1280_GAL9":
-            natvor_path=f"/gws/nopw/j04/kscale/USERS/kihodges/glm.n1280_GAL9_v2/dyamond3_glm.n1280_GAL9_v2_vor_vertavg.nc"
-        if sim=="n1280_10km-CoMA9":
-            natvor_path=f"/gws/nopw/j04/kscale/USERS/kihodges/glm.10km-CoMA9/TEMP/dyamond3_{sim}_vor_vertavg.nc"
-        natvor=xr.open_dataset(natvor_path)["var"].sel(lat=slice(0,25),level=1)#.sel(lon=slice(315,360))
-        natvor=natvor.assign_coords(lon=(((natvor.lon + 180) % 360) - 180)).sortby("lon").sel(lon=slice(-45,15))
-
-    tab=[]
-    j=0
-    for tstamp in period_seg:
-        print(tstamp)
-        if sim=="n2560_RAL3p3_tuned":
-            tstampProx=tstamp-pd.Timedelta(6,"h")
-            if tstampProx.hour==0 or tstampProx.hour==12 or j==0:
-                u=load_file(tstampProx,"x_wind",p=slice(850,600),sim=sim,stream="c").compute()
-                v=load_file(tstampProx,"y_wind",p=slice(850,600),sim=sim,stream="c").compute()
-                natvor=mpcalc.vorticity(u,v).metpy.dequantify().mean(dim="pressure")
-                natvor=natvor.rename({"longitude":"lon","latitude":"lat"})
-                j+=1
-        df=vortices[vortices.time==tstamp]
-        dfT=df.apply(get_fprint_var,axis=1)
-        tab.append(dfT)
-
-    return pd.concat(tab)
-
-# Vortex-relative info about the AEJ. Not used in paper
-def jet_metrics(idx):
-
-    def get_jet(row,aej):
-        aej_loc=aej.sel(longitude=slice(row["lon"]-2,row["lon"]+2)).sel(time=row["time"],method="nearest"
-                                                                       ).mean(dim="longitude").values
-        row["aej_max"]=np.nanmin(aej_loc)
-        row["aej_lat"]=aej.latitude.values[np.unravel_index(np.argmin(aej_loc),aej_loc.shape)[0]]
-
-        return row
-
-    period_seg=period[idx*fact:(idx+1)*fact]
-    if period_seg.iloc[0].dayofyear==pd.Timestamp("2020-06-01").dayofyear:
-        period_seg=pd.date_range("2020-05-31",period_seg.iloc[-1],freq="d")
-    else:
-        period_seg=pd.date_range(period_seg.iloc[0],period_seg.iloc[-1],freq="d")
-
-    tab=[]
-    for date in period_seg:
-        df=vortices[(vortices.time - pd.Timedelta(3,"h")).dt.dayofyear==date.dayofyear]
-        print(date)
-        dfT=df[(df.time.dt.hour>0) & (df.time.dt.hour<=12)]
-        if len(dfT)>0:
-            u600=load_file(date,"x_wind",sim=sim,p=600,stream="c")
-            dfT=dfT.apply(get_jet,args=(u600,),axis=1)
-            tab.append(dfT)
-
-        dfT=pd.concat([df[df.time.dt.hour>12],df[df.time.dt.hour==0]])
-        if len(dfT)>0:
-            u600=load_file(date+pd.Timedelta(12,"h"),"x_wind",sim=sim,p=600,stream="c").sel(latitude=slice(5,20))
-            dfT=dfT.apply(get_jet,args=(u600,),axis=1)
-            tab.append(dfT)        
-
-    return pd.concat(tab)
-
+    
 # Sampling of mean TCW and cloud fractions over vortex contour areas
 def twoD_field_sampling(idx):
     def get_area_means(row):
@@ -255,28 +103,178 @@ def twoD_field_sampling(idx):
     return pd.concat(tab)
 
 
+# Vortex MCS sampling, i.e. mean fields under MCS binary mask within 300km radius of track centroid
+def mcs_sampling(idx):
 
+    def get_mcs_vars(row,tb,precip,mass_flux,olr_crf,sw_crf,slice_rad=5):
+        clon,clat=row.lon,row.lat
+        # first do crop to relevant domain via lazy loading - reduce time on where statements. Default 5deg bounding box encompasses 300km inner annulus radius
+        mcs=mcs_mask.sel(time=tstamp,method="nearest").sel(latitude=slice(clat-slice_rad,clat+slice_rad),longitude=slice(clon-slice_rad,clon+slice_rad))
+        tb=tb.sel(latitude=slice(clat-slice_rad,clat+slice_rad),longitude=slice(clon-slice_rad,clon+slice_rad))
+        precip=precip.sel(latitude=slice(clat-slice_rad,clat+slice_rad),longitude=slice(clon-slice_rad,clon+slice_rad))
+        mass_flux=mass_flux.sel(latitude=slice(clat-slice_rad,clat+slice_rad),longitude=slice(clon-slice_rad,clon+slice_rad))
+        olr_crf=olr_crf.sel(latitude=slice(clat-slice_rad,clat+slice_rad),longitude=slice(clon-slice_rad,clon+slice_rad))
+        sw_crf=sw_crf.sel(latitude=slice(clat-slice_rad,clat+slice_rad),longitude=slice(clon-slice_rad,clon+slice_rad))
+        
+        # Get annulus mask. USING 300KM RADIUS
+        dists=xr.apply_ufunc(haversine,mcs.longitude,mcs.latitude,clon,clat)
+        annulus=dists.where(dists<300).fillna(0)
+        # Apply and take mean
+        mcs=mcs.where(annulus!=0).fillna(0)
+        precip=precip.where(mcs.values>0)
+        tb=tb.where(mcs.values>0)
+        mass_flux=mass_flux.where(mcs.values>0)
+        olr_crf=olr_crf.where(mcs.values>0)
+        sw_crf=sw_crf.where(mcs.values>0)
+    
+        if mcs.size==0 :
+            print(row.track_id,row.lon,row.time)
+            for var in ["mcs_cover","mcs_tmean","mcs_tmin","mcs_rain_mean","mcs_rain_vol","mcs_rain_max",
+                        "mcs_mass_flux800","mcs_mass_flux300","mcs_toa_lw_crf","mcs_toa_sw_crf"]:
+                row[var]=np.nan
+        elif np.nanmean(np.sign(mcs)) == 0:
+            for var in ["mcs_tmean","mcs_tmin","mcs_rain_mean","mcs_rain_vol","mcs_rain_max", 
+                        "mcs_mass_flux800","mcs_mass_flux300","mcs_toa_lw_crf","mcs_toa_sw_crf"]:
+                row[var]=np.nan
+        else:
+            row["mcs_cover"] = np.nanmean(np.sign(mcs))
+            row["mcs_tmean"] = np.nanmean(tb)
+            row["mcs_tmin"] = np.nanmin(tb)
+            row["mcs_rain_mean"] = np.nanmean(precip)
+            row["mcs_rain_vol"] = np.nansum(precip)
+            row["mcs_rain_max"] = np.nanmax(precip)
+            row["mcs_mass_flux800"] = np.nanmean(mass_flux.sel(pressure=800))
+            row["mcs_mass_flux300"] = np.nanmean(mass_flux.sel(pressure=300))
+            row["mcs_toa_lw_crf"] = np.nanmean(olr_crf)
+            row["mcs_toa_sw_crf"] = np.nanmean(sw_crf)
+        return row.filter(regex="mcs")       
+    
+    period_seg=period[idx*fact:(idx+1)*fact]
+    mcs_mask=xr.open_dataset(f"/gws/ssde/j25b/kscale/USERS/bmaybee/simpleTrack_MCS_outputs/dyamond3_{sim}_ea-waf_MCS_track_masks.nc").mcs_mask
+    
+    tab=[]
+    j=0
+    for tstamp in period_seg:
+        print(tstamp)
+        tstamp=pd.Timestamp(tstamp)
+        df=vortices[vortices.time==tstamp]
+        if tstamp.hour==0 or tstamp.hour==12 or j==0:
+            if "RAL" in sim:
+                precip=3600*load_file(tstamp,"stratiform_rainfall_flux",sim=sim,stream="b").compute()
+            else:
+                precip=3600*load_file(tstamp,"precipitation_flux",sim=sim,stream="b").compute()
+            # interpolate to 1deg so can mask by tracked MCS footprints
+            precip=precip.interp(longitude=np.arange(-45,25,0.1),latitude=np.arange(0,25,0.1))
+            olr=load_file(tstamp,"toa_outgoing_longwave_flux",sim=sim,stream="a").compute()
+            olr_clear=load_file(tstamp,"toa_outgoing_longwave_flux_assuming_clear_sky",sim=sim,stream="a").compute()
+            olr_crf=(olr-olr_clear).interp(longitude=np.arange(-45,25,0.1),latitude=np.arange(0,25,0.1))
+            sw=load_file(tstamp,"toa_outgoing_shortwave_flux",sim=sim,stream="a").compute()
+            sw_clear=load_file(tstamp,"toa_outgoing_shortwave_flux_assuming_clear_sky",sim=sim,stream="a").compute()
+            sw_crf=(sw-sw_clear).interp(longitude=np.arange(-45,25,0.1),latitude=np.arange(0,25,0.1))
+            tb=tb_from_olr(olr)
+            tb=tb.interp(longitude=np.arange(-45,25,0.1),latitude=np.arange(0,25,0.1))
+            
+            T=load_file(tstamp-pd.Timedelta(3,"h"),"air_temperature",sim=sim,stream="d",p=[300,800])
+            q=load_file(tstamp-pd.Timedelta(3,"h"),"specific_humidity",sim=sim,p=[300,800])
+            q=q.interp(longitude=T.longitude,latitude=T.latitude)
+            mr=mpcalc.mixing_ratio_from_specific_humidity(q)
+            w=load_file(tstamp-pd.Timedelta(3,"h"),"upward_air_velocity",sim=sim,p=[300,800])
+            mass_flux=w*mpcalc.density(w.pressure.values[:,None,None] * units("hPa"), T, mr).metpy.dequantify()
+            mass_flux=mass_flux.interp(longitude=np.arange(-45,25,0.1),latitude=np.arange(0,25,0.1))
+            j+=1
+
+        mcs=df.apply(get_mcs_vars,args=(tb.sel(time=tstamp,method="nearest"),
+                                        precip.sel(time=tstamp,method="nearest"),
+                                        mass_flux.sel(time=tstamp,method="nearest"),
+                                        olr_crf.sel(time=tstamp,method="nearest"),
+                                        sw_crf.sel(time=tstamp,method="nearest")),axis=1)
+        tab.append(pd.concat([df,mcs],axis=1))
+        
+    return pd.concat(tab)
+
+
+# Vortex environmental sampling; compute mean conditions over 200-600km annulus centred on track vortex centroid
+def environmental_field_sampling(idx):
+
+    def get_env_means_annulus (row,tcw,lhfx,rh,shear,satdef):
+        clon,clat=row.lon,row.lat
+        # first do crop to relevant domain via lazy loading - reduce time on where statements. 10deg bounding box encompasses literature 800km outer annulus radius
+        tcw=tcw.sel(time=tstamp,latitude=slice(clat-10,clat+10),longitude=slice(clon-10,clon+10))
+        lhfx=lhfx.sel(time=tstamp,latitude=slice(clat-10,clat+10),longitude=slice(clon-10,clon+10))
+        rh=rh.sel(time=tstamp,latitude=slice(clat-10,clat+10),longitude=slice(clon-10,clon+10))
+        shear=shear.sel(time=tstamp,latitude=slice(clat-10,clat+10),longitude=slice(clon-10,clon+10))
+        satdef=satdef.sel(time=tstamp,latitude=slice(clat-10,clat+10),longitude=slice(clon-10,clon+10))
+
+        # Get annulus mask. Using 200-600km radii post ERA5 checks
+        dists=xr.apply_ufunc(haversine,tcw.longitude,tcw.latitude,clon,clat)
+        annulus=dists.where((dists>200) & (dists<600)).fillna(0)
+        # Apply and take mean
+        row["tcw_env"]=np.nanmean(tcw.where(annulus!=0))
+        row["lhfx_env"]=np.nanmean(lhfx.where(annulus!=0))
+        # Vertical fields are on a different horizontal grid - common, at least
+        dists=xr.apply_ufunc(haversine,rh.longitude,rh.latitude,clon,clat)
+        # USING 200-600km ANNULUS POST ERA5 CHECKS
+        annulus=dists.where((dists>200) & (dists<600)).fillna(0)
+        row["rh600_env"]=np.nanmean(rh.sel(pressure=600).where(annulus!=0))
+        row["rh850_env"]=np.nanmean(rh.sel(pressure=850).where(annulus!=0))
+        row["shear_env"]=np.nanmean(shear.where(annulus!=0))
+        row["satdef600_env"]=np.nanmean(satdef.where(annulus!=0))
+        return row
+
+    period_seg=period[idx*fact:(idx+1)*fact]
+
+    tab=[]
+    j=0
+    for tstamp in period_seg:
+        print(tstamp)
+        df=vortices[vortices.time==tstamp]
+        ### environmental sampling - shift the sample time to 6 hours BEFORE the vortex: - this is not standard in TC literature, not using in final version.
+        #tstamp=tstamp - pd.Timedelta(6,"h")
+        # further 6hr proxy shift to deal with the blumin offset in vertical fields. Also done in contemporaneous sampling (twoD_field)
+        tstampProx=tstamp-pd.Timedelta(6,"h")
+        tstampCloud=tstamp-pd.Timedelta(30,"m")
+        
+        if tstampProx.hour==0 or tstampProx.hour==12 or j==0:
+            lhfx=load_file(tstampProx,"surface_upward_latent_heat_flux",sim=sim,stream="a").compute()
+            tcw=load_file(tstampProx,"m01s30i461",sim=sim,stream="b").compute()
+            rh=load_file(tstampProx,"relative_humidity",sim=sim,stream="c",p=[600,850]).compute()
+            
+            q=load_file(tstampProx,"specific_humidity",sim=sim,stream="c",p=600).compute()
+            T=load_file(tstampProx,"air_temperature",sim=sim,stream="d",p=600).compute()
+            T=T.interp(longitude=q.longitude,latitude=q.latitude)
+            sat_mr=mpcalc.saturation_mixing_ratio(600*np.ones(T.shape) * units("hPa"), T)
+            satdef = q - mpcalc.specific_humidity_from_mixing_ratio(sat_mr).metpy.dequantify()
+
+            u=load_file(tstampProx,"x_wind",sim=sim,stream="c",p=[200,850]).compute()
+            v=load_file(tstampProx,"y_wind",sim=sim,stream="c",p=[200,850]).compute()
+            shear=np.sqrt((u.sel(pressure=200)-u.sel(pressure=850))**2 
+                              + (v.sel(pressure=200)-v.sel(pressure=850))**2)
+            del(u,v)
+            j+=1
+        df=df.apply(get_env_means_annulus,args=(tcw,lhfx,rh,shear,satdef,),axis=1)
+        tab.append(df)
+
+    return pd.concat(tab)
+
+
+###########################################################################
 parser=argparse.ArgumentParser()
 parser.add_argument("-u", "--update")
-parser.add_argument("-s", "--sim", required=False, default='n2560_RAL3p3')
+parser.add_argument("-s", "--sim", required=False, default='n1280_GAL9')
 args = parser.parse_args()
+###########################################################################
 
 update=args.update
 sim=args.sim
 
+# Must have used TRACK_vortex_tables.py first to get a csv file to work with
 vortices=pd.read_csv(f"Huracan/Seed_vortices/DY3_{sim}_TRACK_ATWA_vortices.csv")
 vortices["time"]=pd.to_datetime(vortices.time)
+vortices=vortices[vortices.time.dt.month<7]
 period=pd.unique(vortices.time)
 
-if update=="jet":
-    fact=int(len(vortices)/10)
-    psize=10
-    p=Pool(psize)
-    out=p.map(jet_metrics,np.arange(psize))
-    out=pd.concat(out)
-    out.sort_values(by="time").to_csv(f"Huracan/Seed_vortices/DY3_{sim}_TRACK_ATWA_vortices.csv",index=False)
 
-elif update=="aews":
+if update=="aews":
     aew600=load_track_aews(f"/gws/ssde/j25b/cmip6_track/DYAMOND3/EW/DYAMOND3_{sim}_vor600_T63/tr_trs_pos.gz")
     aew850=load_track_aews(f"/gws/ssde/j25b/cmip6_track/DYAMOND3/EW/DYAMOND3_{sim}_vor850_T63/tr_trs_pos.gz")
 
@@ -287,13 +285,6 @@ elif update=="aews":
     out=pd.concat(out)
     out.sort_values(by="time").to_csv(f"Huracan/Seed_vortices/DY3_{sim}_TRACK_ATWA_vortices.csv",index=False)
 
-elif update=="vorticity_variance":
-    psize=20
-    fact=int(len(period)/psize)
-    p=Pool(psize)
-    out=p.map(vorticity_variance,np.arange(psize))
-    out=pd.concat(out)
-    out.sort_values(by="time").to_csv(f"Huracan/Seed_vortices/DY3_{sim}_TRACK_ATWA_vorticesVORT_VAR.csv",index=False)
 
 elif update=="fields2d":
     psize=20
@@ -302,3 +293,24 @@ elif update=="fields2d":
     out=p.map(twoD_field_sampling,np.arange(psize))
     out=pd.concat(out)
     out.sort_values(by="time").to_csv(f"Huracan/Seed_vortices/DY3_{sim}_TRACK_ATWA_vortices.csv",index=False)
+
+
+elif update=="env":
+    psize=20
+    fact=int(len(period)/psize)
+    p=Pool(psize)
+    out=p.map(environmental_field_sampling,np.arange(psize))
+    out=pd.concat(out)
+    out.sort_values(by="time").to_csv(f"Huracan/Seed_vortices/DY3_{sim}_TRACK_ATWA_vortices.csv",index=False)
+
+
+elif update=="mcs":
+    vortices=vortices[vortices.time.dt.month>6] # WARNING: GETS RID OF JUNE DATA - no MCS tracks. Hence save to different file name
+    period=pd.unique(vortices.time)
+    
+    psize=20
+    fact=int(len(period)/psize)
+    p=Pool(psize)
+    out=p.map(mcs_sampling,np.arange(psize))
+    out=pd.concat(out)
+    out.sort_values(by="time").to_csv(f"Huracan/Seed_vortices/DY3_{sim}_TRACK_ATWA_vortices_MCSradius.csv",index=False)

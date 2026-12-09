@@ -1,62 +1,5 @@
-import iris
-import numpy as np
-import xarray as xr
-import pandas as pd
-import glob
-import os
-import glob
-import warnings
-import argparse
-import itertools
-import calendar
-from multiprocessing import Pool
-import metpy.calc as mpcalc
-from metpy.units import units
-from dynamics import *
-warnings.filterwarnings("ignore")
+from utils import *
 
-
-def tb_from_olr(OLR):
-    a = 1.228
-    b = -1.106e-3
-    sigma = 5.67e-8 # W m^-2 K^-4
-    tf = (OLR/sigma)**0.25
-    Tb = (-a + np.sqrt(a**2 + 4*b*tf))/(2*b)
-    return Tb
-
-def load_file(date,var_name,sim="n1280_GAL9",relon=True,p=slice(None,None),stream="c"):
-    date_str="%04d%02d%02d"%(date.year,date.month,date.day)
-    tidx=int(date.hour/12)*12
-
-    if sim=="CTC_km4p4_RAL3P3":
-        ds = xr.DataArray.from_iris(iris.load("/gws/nopw/j04/kscale/DYAMOND3_data/10km-GAL9-nest/CTC_km4p4_RAL3P3/field.pp/apver{}.pp/CTC_km4p4_RAL3P3.n1280_GAL9_nest.apver{}_{}T{:02d}.pp".format(
-                            stream,stream,date_str,tidx), var_name)[-1]).sel(latitude=slice(5,30))
-    elif sim=="n2560_RAL3p3":
-        ds = xr.DataArray.from_iris(iris.load("/gws/nopw/j04/kscale/DYAMOND3_data/5km-RAL3/glm/field.pp/apver{}.pp/glm.n2560_RAL3p3.apver{}_{}T{:02d}.pp".format(
-                            stream,stream,date_str,tidx), var_name)[-1]).sel(latitude=slice(5,30))
-    elif sim=="n2560_RAL3p3_tuned":
-        ds = xr.DataArray.from_iris(iris.load("/gws/nopw/j04/kscale/DYAMOND3_reruns/5km-RAL3p3-tuned/glm/field.pp/apver{}.pp/glm.n2560_RAL3p3_tuned.apver{}_{}T{:02d}00Z.pp".format(
-                            stream,stream,date_str,tidx), var_name)[0]).sel(latitude=slice(5,30))
-    elif sim=="n1280_10km-CoMA9":
-        ds = xr.DataArray.from_iris(iris.load("/gws/nopw/j04/kscale/DYAMOND3_reruns/10km-CoMA9/glm/field.pp/apver{}.pp/glm.n1280_CoMA9_v2.apver{}_{}T{:02d}00Z.pp".format(
-                            stream,stream,date_str,tidx), var_name)[0]).sel(latitude=slice(5,30))
-    elif sim=="n1280_GAL9":
-        ds = xr.DataArray.from_iris(iris.load("/gws/nopw/j04/kscale/DYAMOND3_reruns/10km-GAL9/glm/field.pp/apver{}.pp/glm.n1280_GAL9_v2.apver{}_{}T{:02d}00Z.pp".format(
-                            stream,stream,date_str,tidx), var_name)[-1]).sel(latitude=slice(5,30))
-
-    if stream=="c" or stream=="d":
-        ds=ds.sel(pressure=p)
-        
-    if relon:
-        ds = ds.assign_coords(longitude=(((ds.longitude + 180) % 360) - 180)).sortby("longitude").sel(longitude=slice(-20,15))
-    if args.coarsen is not None:
-        # For vertical profile data - coarsen to 0.5 degrees and restrict to 6 hourly timesteps (same as TRACK)
-        lons,lats=np.arange(-85,55.5,0.5),np.arange(-5,45.5,0.5)
-        if stream=="c" or stream=="d":
-            ds=ds[ds.time.dt.hour.isin(np.arange(0,24,6))].interp(longitude=lons).interp(latitude=lats)
-        else:
-            ds=ds.interp(longitude=lons).interp(latitude=lats)
-    return ds.drop(["forecast_reference_time","forecast_period"])
 
 # AEJ domain crops happen inside load_file
 
@@ -70,7 +13,7 @@ def parallelise(idx):
             
         for hr in [0,12]: # native UM files cover 12hr periods
             u=load_file(date+pd.Timedelta(hr,"h"),"x_wind",p=slice(600,800),sim=sim,stream="c"
-                       ).mean(dim="longitude").min(dim="pressure")
+                       ).sel(longitude=slice(-20,15)).mean(dim="longitude").min(dim="pressure")
             aej_lats.append(u.idxmin(dim="latitude"))
             aej_strengths.append(u.min(dim="latitude"))
 
